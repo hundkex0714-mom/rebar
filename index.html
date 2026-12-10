@@ -146,8 +146,9 @@ function setConnected(ok, name){
 function pickPorts(){
   if (!access) return;
   const ins = [...access.inputs.values()], outs = [...access.outputs.values()];
-  const match = p => /rebar/i.test(p.name || '');
-  const newIn = ins.find(match) || null, newOut = outs.find(match) || null;
+  const match = p => /rebar|qt ?py|rp2040|tinyusb/i.test((p.name || '') + ' ' + (p.manufacturer || ''));
+  // Prefer a port that looks like the detector; otherwise take the only/first one there is
+  const newIn = ins.find(match) || ins[0] || null, newOut = outs.find(match) || outs[0] || null;
   if (inp && inp !== newIn) inp.onmidimessage = null;
   inp = newIn; out = newOut;
   if (inp) { inp.onmidimessage = onMidi; setConnected(true, inp.name); showErr(''); }
@@ -168,7 +169,9 @@ async function connect(){
   }
   access.onstatechange = pickPorts;
   pickPorts();
-  if (!inp) showErr('No detector found. Check the cable, then unplug and replug it. Some phones need "OTG" switched on in Settings.');
+  const names = p => [...p.values()].map(x => '"' + (x.name || '?') + '"').join(', ') || 'none';
+  log('MIDI inputs seen: ' + names(access.inputs) + ' | outputs: ' + names(access.outputs));
+  if (!inp) showErr('The phone sees no MIDI device. Check that the detector beeps when plugged in (it has power), try another USB-C cable, and make sure the firmware was uploaded with Tools > USB Stack set to "Adafruit TinyUSB".');
   try { wake = await navigator.wakeLock?.request('screen'); } catch (e) { /* screen may dim; not essential */ }
 }
 
