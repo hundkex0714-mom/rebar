@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#16181b">
+<title>Rebar detector</title>
+<style>
+/* VOICE: a site tool - plain, loud where it matters, readable in a dusty basement.
+   IDEA: the readout of a handheld scanner: one big meter, one trace, a few buttons.
+   PICTURE: the live signal bar and scrolling trace fill the first screen.
+   COLOUR and TYPE: charcoal ground, safety-yellow accent, red when rebar is found; system sans, tabular numbers.
+   LAYOUT: one column, phone first; buttons big enough for gloved thumbs. */
+:root{--bg:#16181b;--panel:#202328;--line:#2f333a;--ink:#f2f2ef;--dim:#9aa0a8;--acc:#ffc21a;--hit:#ff4b3e;--ok:#3ccf7a}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+body{max-width:640px;margin:0 auto;padding:16px 16px 40px}
+button{font:inherit;font-weight:650;min-height:52px;border-radius:12px;border:2px solid var(--line);background:var(--panel);color:var(--ink);padding:0 16px;cursor:pointer}
+button:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+button:disabled{opacity:.4}
+.num{font-variant-numeric:tabular-nums}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}
+h1{font-size:22px;line-height:1.1;margin:0}
+.pill{font-size:14px;padding:6px 12px;border-radius:99px;background:var(--panel);color:var(--dim);white-space:nowrap}
+.pill.on{color:#0d0d0d;background:var(--ok)}
+</style>
+<header>
+  <h1>Rebar detector</h1>
+  <span id="conn" class="pill">Not connected</span>
+</header>
+
+<style>
+.meter{background:var(--panel);border-radius:18px;padding:18px 18px 16px;border:2px solid var(--line);transition:border-color .15s}
+.meter.hit{border-color:var(--hit)}
+.state{font-size:15px;color:var(--dim);margin:0 0 4px}
+.big{display:flex;align-items:baseline;gap:8px;margin:0 0 12px}
+.big b{font-size:clamp(44px,14vw,72px);line-height:1;letter-spacing:-.02em}
+.big span{color:var(--dim)}
+.flag{margin-left:auto;font-weight:800;font-size:18px;color:var(--hit);visibility:hidden}
+.meter.hit .flag{visibility:visible}
+.track{position:relative;height:34px;border-radius:10px;background:#111316;overflow:hidden}
+.fill{position:absolute;inset:0 auto 0 0;width:0;background:var(--acc);transition:width .08s linear}
+.meter.hit .fill{background:var(--hit)}
+.tick{position:absolute;top:-4px;bottom:-4px;width:3px;background:var(--ink);left:31.6%}
+.scale{display:flex;justify-content:space-between;font-size:13px;color:var(--dim);margin-top:6px}
+.fig{position:relative;height:170px;margin-top:14px;background:#111316;border-radius:10px}
+.fig canvas{position:absolute;inset:0;width:100%;height:100%}
+</style>
+<section id="meter" class="meter" aria-live="polite">
+  <p class="state" id="state">Connect the detector to start.</p>
+  <div class="big"><b id="sig" class="num">–</b><span>nT</span><span class="flag">REBAR</span></div>
+  <div class="track"><div class="fill" id="fill"></div><div class="tick" title="Beep threshold"></div></div>
+  <div class="scale"><span>0</span><span>threshold</span><span>10× threshold</span></div>
+  <div class="fig"><canvas id="trace"></canvas></div>
+</section>
+
+<style>
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:12px 0}
+.stat{background:var(--panel);border-radius:12px;padding:10px 10px 8px}
+.stat small{display:block;font-size:13px;color:var(--dim)}
+.stat b{font-size:18px}
+@media(max-width:420px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+<div class="stats">
+  <div class="stat"><small>Peak</small><b id="peak" class="num">–</b></div>
+  <div class="stat"><small>Threshold</small><b id="thr" class="num">–</b></div>
+  <div class="stat"><small>Noise</small><b id="noise" class="num">–</b></div>
+  <div class="stat"><small>Calibrated</small><b id="cal">–</b></div>
+</div>
+
+<style>
+.controls{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.controls .wide{grid-column:1/-1;background:var(--acc);color:#141414;border-color:var(--acc)}
+#sound[aria-pressed=true]{border-color:var(--acc);color:var(--acc)}
+</style>
+<div class="controls">
+  <button id="connect" class="wide">Connect detector</button>
+  <button id="zero" disabled>Zero</button>
+  <button id="calib" disabled>Calibrate</button>
+  <button id="peakBtn" disabled>Report &amp; reset peak</button>
+  <button id="sound" aria-pressed="false">Phone sound: off</button>
+</div>
+
+<style>
+.box{background:var(--panel);border-radius:14px;padding:14px 16px;margin-top:14px}
+.box h2{font-size:16px;margin:0 0 8px}
+#log{font-size:14px;color:var(--dim);max-height:200px;overflow:auto;margin:0;padding:0;list-style:none}
+#log li{padding:4px 0;border-top:1px solid var(--line)}
+#log li:first-child{border-top:0;color:var(--ink)}
+.err{background:#3a1d1b;color:#ffd9d5;border-radius:12px;padding:12px 14px;margin-top:12px;display:none}
+details{margin-top:14px;color:var(--dim);font-size:15px}
+details summary{cursor:pointer;color:var(--ink);min-height:44px;display:flex;align-items:center}
+details li{margin-bottom:6px}
+</style>
+<div id="err" class="err" role="alert"></div>
+<div class="box">
+  <h2>Messages from the detector</h2>
+  <ul id="log"><li>Nothing yet.</li></ul>
+</div>
+<details>
+  <summary>How to use it</summary>
+  <ol>
+    <li>Plug the detector into the phone with the USB-C cable, then tap <b>Connect detector</b> and allow MIDI access (including "system exclusive" messages).</li>
+    <li>First time, or after touching the sensor mounts: tap <b>Calibrate</b> and turn the strip every way for 15 seconds, in the air, away from steel.</li>
+    <li>Put the strip on the wall away from where you expect rebar, tap <b>Zero</b>, and hold still for 5 seconds.</li>
+    <li>Slide it slowly across the wall. The bar turns red and the detector beeps over steel. Scan in two directions, since a bar running along the strip gives a weak signal.</li>
+    <li>Keep phone sound off while scanning: the phone's speaker is a magnet. The detector's own buzzer does the beeping.</li>
+  </ol>
+</details>
+
+<script>
+{
+const $ = id => document.getElementById(id);
+const PHASES = ['Calibrating – keep turning it every way…', 'Zeroing – hold still…', 'Measuring noise – hold still…', 'Scanning'];
+const N = 400;                       // about 10 s of trace
+const trace = new Float32Array(N);
+let head = 0, thr = 0, access = null, inp = null, out = null, lastData = 0;
+let audio = null, soundOn = false, lastBeep = 0, wake = null;
+
+function showErr(text){ const e = $('err'); e.textContent = text; e.style.display = text ? 'block' : 'none'; }
+function log(text){
+  const li = document.createElement('li');
+  li.textContent = new Date().toLocaleTimeString() + '  ' + text;
+  const ul = $('log');
+  if (ul.firstChild && ul.firstChild.textContent === 'Nothing yet.') ul.innerHTML = '';
+  ul.prepend(li);
+  while (ul.children.length > 40) ul.lastChild.remove();
+}
+const fmt = v => Math.abs(v) >= 10000 ? (v / 1000).toFixed(1) + 'k' : Math.round(v).toString();
+function s28(d, i){ return ((d[i] << 21) | (d[i+1] << 14) | (d[i+2] << 7) | d[i+3]) - 134217728; }
+
+function setConnected(ok, name){
+  $('conn').textContent = ok ? 'Connected' : 'Not connected';
+  $('conn').classList.toggle('on', ok);
+  for (const id of ['zero', 'calib', 'peakBtn']) $(id).disabled = !ok;
+  $('connect').textContent = ok ? 'Connected: ' + name : 'Connect detector';
+  if (!ok) $('state').textContent = 'Plug in the detector, then tap Connect.';
+}
+
+function pickPorts(){
+  if (!access) return;
+  const ins = [...access.inputs.values()], outs = [...access.outputs.values()];
+  const match = p => /rebar/i.test(p.name || '');
+  const newIn = ins.find(match) || null, newOut = outs.find(match) || null;
+  if (inp && inp !== newIn) inp.onmidimessage = null;
+  inp = newIn; out = newOut;
+  if (inp) { inp.onmidimessage = onMidi; setConnected(true, inp.name); showErr(''); }
+  else setConnected(false);
+}
+
+async function connect(){
+  showErr('');
+  if (!navigator.requestMIDIAccess) {
+    showErr('This browser has no Web MIDI. Open this page in Chrome on Android, from an https:// address.');
+    return;
+  }
+  try {
+    access = await navigator.requestMIDIAccess({ sysex: true });
+  } catch (e) {
+    showErr('MIDI access was refused (' + (e.name || e) + '). Allow MIDI and "system exclusive" for this site in Chrome\'s site settings, then try again. The page must be opened from an https:// address.');
+    return;
+  }
+  access.onstatechange = pickPorts;
+  pickPorts();
+  if (!inp) showErr('No detector found. Check the cable, then unplug and replug it. Some phones need "OTG" switched on in Settings.');
+  try { wake = await navigator.wakeLock?.request('screen'); } catch (e) { /* screen may dim; not essential */ }
+}
+
+function send(letter){
+  if (!out) { showErr('Detector not connected.'); return; }
+  out.send([0xF0, 0x7D, 0x10, letter.charCodeAt(0), 0xF7]);
+}
+
+function onMidi(e){
+  const d = e.data;
+  if (d[0] !== 0xF0 || d[1] !== 0x7D) return;
+  if (d[2] === 0x02) { log(String.fromCharCode(...d.slice(3, d.length - 1))); return; }
+  if (d[2] !== 0x01 || d.length < 29) return;
+  const status = d[3], ph = status & 3, calOn = !!(status & 4), hit = !!(status & 8);
+  const sig = s28(d, 4); thr = s28(d, 8);
+  const noise = s28(d, 12), peak = s28(d, 16);
+  lastData = performance.now();
+  $('state').textContent = PHASES[ph];
+  $('cal').textContent = calOn ? 'Yes' : 'No';
+  if (ph === 3) {
+    $('sig').textContent = fmt(sig);
+    $('peak').textContent = fmt(peak);
+    $('thr').textContent = fmt(thr);
+    $('noise').textContent = fmt(noise);
+    const pct = thr > 0 ? Math.min(1, Math.sqrt(sig / (thr * 10))) : 0;
+    $('fill').style.width = (pct * 100).toFixed(1) + '%';
+    $('meter').classList.toggle('hit', hit);
+    trace[head] = sig; head = (head + 1) % N;
+    if (hit) beep();
+  } else {
+    $('sig').textContent = '–';
+    $('fill').style.width = '0';
+    $('meter').classList.remove('hit');
+  }
+}
+
+function beep(){
+  if (!soundOn || !audio) return;
+  const now = performance.now();
+  if (now - lastBeep < 150) return;
+  lastBeep = now;
+  const o = audio.createOscillator(), g = audio.createGain();
+  o.frequency.value = 2400; g.gain.value = 0.15;
+  o.connect(g).connect(audio.destination);
+  o.start(); o.stop(audio.currentTime + 0.04);
+}
+
+const cv = $('trace');
+function draw(){
+  const w = cv.clientWidth, h = cv.clientHeight, r = window.devicePixelRatio || 1;
+  if (cv.width !== Math.round(w * r)) { cv.width = Math.round(w * r); cv.height = Math.round(h * r); }
+  const c = cv.getContext('2d');
+  c.setTransform(r, 0, 0, r, 0, 0);
+  c.clearRect(0, 0, w, h);
+  let max = thr * 3;
+  for (let i = 0; i < N; i++) if (trace[i] > max) max = trace[i];
+  max = Math.max(max * 1.1, 1);
+  if (thr > 0) {
+    const y = h - (thr / max) * h;
+    c.strokeStyle = '#f2f2ef'; c.setLineDash([5, 5]); c.lineWidth = 1;
+    c.beginPath(); c.moveTo(0, y); c.lineTo(w, y); c.stroke(); c.setLineDash([]);
+    c.fillStyle = '#9aa0a8'; c.font = '12px system-ui'; c.fillText('threshold', 6, Math.max(14, y - 5));
+  }
+  c.strokeStyle = '#ffc21a'; c.lineWidth = 2; c.beginPath();
+  for (let i = 0; i < N; i++) {
+    const v = trace[(head + i) % N], x = (i / (N - 1)) * w, y = h - (v / max) * h;
+    i ? c.lineTo(x, y) : c.moveTo(x, y);
+  }
+  c.stroke();
+  if (inp && lastData && performance.now() - lastData > 2000) $('state').textContent = 'No data from the detector – check the cable.';
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+
+$('connect').addEventListener('click', connect);
+$('zero').addEventListener('click', () => send('z'));
+$('calib').addEventListener('click', () => send('c'));
+$('peakBtn').addEventListener('click', () => send('p'));
+$('sound').addEventListener('click', () => {
+  soundOn = !soundOn;
+  if (soundOn && !audio) { try { audio = new AudioContext(); } catch (e) { soundOn = false; } }
+  $('sound').setAttribute('aria-pressed', soundOn);
+  $('sound').textContent = 'Phone sound: ' + (soundOn ? 'on' : 'off');
+});
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState === 'visible' && inp) { try { wake = await navigator.wakeLock?.request('screen'); } catch (e) {} }
+});
+}
+</script>
+</body>
+</html>
